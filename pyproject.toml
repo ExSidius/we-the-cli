@@ -16,6 +16,8 @@ dependencies = [
 dev = [
     "pre-commit>=4.0.0",
     "ruff>=0.8.0",
+    "pytest>=8.0.0",
+    "pytest-xdist>=3.5.0",  # Parallel test execution
 ]
 
 [project.scripts]
@@ -27,6 +29,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/we_the_cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
 
 [tool.ruff]
 line-length = 140

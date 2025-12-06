@@ -223,6 +223,29 @@ class QuizDatabase:
         seen_ids = set(row[0] for row in self.conn.execute('SELECT question_id FROM sm2_state').fetchall())
         return [qid for qid in all_question_ids if qid not in seen_ids]
 
+    def get_weakest_questions(self, limit: int = 10) -> list[int]:
+        """Get the weakest questions (lowest easiness factor) for reinforcement.
+
+        These are questions the user struggles with most. Used when nothing
+        is technically "due" but we want to give them practice material.
+
+        Args:
+            limit: Maximum number of questions to return
+
+        Returns:
+            List of question IDs sorted by weakness (lowest easiness first)
+        """
+        results = self.conn.execute(
+            """
+            SELECT question_id
+            FROM sm2_state
+            ORDER BY easiness ASC, next_review ASC
+            LIMIT ?
+        """,
+            [limit],
+        ).fetchall()
+        return [row[0] for row in results]
+
     def update_daily_stats(self, score: float) -> None:
         """Update daily statistics with a new response.
 
@@ -276,8 +299,8 @@ class QuizDatabase:
         # Total questions seen
         total_seen = self.conn.execute('SELECT COUNT(*) FROM sm2_state').fetchone()[0] or 0
 
-        # Mastered = interval >= 21 days (about 3 weeks)
-        mastered = self.conn.execute('SELECT COUNT(*) FROM sm2_state WHERE interval >= 21').fetchone()[0] or 0
+        # Mastered = 5+ consecutive correct answers with good easiness
+        mastered = self.conn.execute('SELECT COUNT(*) FROM sm2_state WHERE repetitions >= 5 AND easiness >= 2.3').fetchone()[0] or 0
 
         # Average score from all responses
         avg_result = self.conn.execute('SELECT AVG(llm_score) FROM responses').fetchone()
