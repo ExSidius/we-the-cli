@@ -1,0 +1,23 @@
+[project]
+name = "we-the-cli"
+version = "0.1.0"
+description = "A spaced repetition CLI for US citizenship test prep with LLM-powered grading"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.1.0",
+    "rich>=13.0.0",
+    "duckdb>=1.0.0",
+    "openai>=1.0.0",
+    "ruamel.yaml>=0.18.0",
+]
+
+[project.scripts]
+we-the-cli = "we_the_cli.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/we_the_cli"]
