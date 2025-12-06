@@ -1,18 +1,18 @@
 """DuckDB persistence layer for quiz state and history."""
 
+import contextlib
 from dataclasses import dataclass
-from datetime import datetime, date
+from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
 
 import duckdb
 
 
 def get_db_path() -> Path:
     """Get the path to the quiz database."""
-    cache_dir = Path.home() / ".cache" / "we-the-cli"
+    cache_dir = Path.home() / '.cache' / 'we-the-cli'
     cache_dir.mkdir(parents=True, exist_ok=True)
-    return cache_dir / "quiz.db"
+    return cache_dir / 'quiz.db'
 
 
 @dataclass
@@ -56,7 +56,7 @@ class DailyStats:
 class QuizDatabase:
     """Database manager for quiz state."""
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Path | None = None):
         """Initialize the database connection.
 
         Args:
@@ -99,14 +99,10 @@ class QuizDatabase:
         """)
 
         # Create sequence for response IDs if it doesn't exist
-        try:
-            self.conn.execute("CREATE SEQUENCE IF NOT EXISTS response_id_seq START 1")
-        except duckdb.CatalogException:
-            pass  # Sequence already exists
+        with contextlib.suppress(duckdb.CatalogException):
+            self.conn.execute('CREATE SEQUENCE IF NOT EXISTS response_id_seq START 1')
 
-    def record_response(
-        self, question_id: int, user_answer: str, llm_score: float, llm_feedback: str
-    ) -> Response:
+    def record_response(self, question_id: int, user_answer: str, llm_score: float, llm_feedback: str) -> Response:
         """Record a user's response to a question.
 
         Args:
@@ -140,7 +136,7 @@ class QuizDatabase:
             timestamp=timestamp,
         )
 
-    def get_sm2_state(self, question_id: int) -> Optional[SM2State]:
+    def get_sm2_state(self, question_id: int) -> SM2State | None:
         """Get the SM-2 state for a question.
 
         Args:
@@ -194,7 +190,7 @@ class QuizDatabase:
             ],
         )
 
-    def get_due_questions(self, limit: Optional[int] = None) -> list[int]:
+    def get_due_questions(self, limit: int | None = None) -> list[int]:
         """Get question IDs that are due for review.
 
         Args:
@@ -210,7 +206,7 @@ class QuizDatabase:
             ORDER BY next_review ASC
         """
         if limit:
-            query += f" LIMIT {limit}"
+            query += f' LIMIT {limit}'
 
         results = self.conn.execute(query).fetchall()
         return [row[0] for row in results]
@@ -224,12 +220,7 @@ class QuizDatabase:
         Returns:
             List of question IDs not in sm2_state
         """
-        seen_ids = set(
-            row[0]
-            for row in self.conn.execute(
-                "SELECT question_id FROM sm2_state"
-            ).fetchall()
-        )
+        seen_ids = set(row[0] for row in self.conn.execute('SELECT question_id FROM sm2_state').fetchall())
         return [qid for qid in all_question_ids if qid not in seen_ids]
 
     def update_daily_stats(self, score: float) -> None:
@@ -242,14 +233,14 @@ class QuizDatabase:
 
         # Get existing stats for today
         result = self.conn.execute(
-            "SELECT questions_answered, avg_score FROM daily_stats WHERE date = ?",
+            'SELECT questions_answered, avg_score FROM daily_stats WHERE date = ?',
             [today],
         ).fetchone()
 
         if result is None:
             # First response today - check yesterday for streak
             yesterday = self.conn.execute(
-                "SELECT streak FROM daily_stats WHERE date = ? - INTERVAL 1 DAY",
+                'SELECT streak FROM daily_stats WHERE date = ? - INTERVAL 1 DAY',
                 [today],
             ).fetchone()
             streak = (yesterday[0] + 1) if yesterday else 1
@@ -283,44 +274,28 @@ class QuizDatabase:
             Dictionary with stats: total_seen, total_mastered, avg_score, current_streak
         """
         # Total questions seen
-        total_seen = (
-            self.conn.execute("SELECT COUNT(*) FROM sm2_state").fetchone()[0] or 0
-        )
+        total_seen = self.conn.execute('SELECT COUNT(*) FROM sm2_state').fetchone()[0] or 0
 
         # Mastered = interval >= 21 days (about 3 weeks)
-        mastered = (
-            self.conn.execute(
-                "SELECT COUNT(*) FROM sm2_state WHERE interval >= 21"
-            ).fetchone()[0]
-            or 0
-        )
+        mastered = self.conn.execute('SELECT COUNT(*) FROM sm2_state WHERE interval >= 21').fetchone()[0] or 0
 
         # Average score from all responses
-        avg_result = self.conn.execute(
-            "SELECT AVG(llm_score) FROM responses"
-        ).fetchone()
+        avg_result = self.conn.execute('SELECT AVG(llm_score) FROM responses').fetchone()
         avg_score = avg_result[0] if avg_result and avg_result[0] else 0.0
 
         # Current streak
-        today_stats = self.conn.execute(
-            "SELECT streak FROM daily_stats WHERE date = CURRENT_DATE"
-        ).fetchone()
+        today_stats = self.conn.execute('SELECT streak FROM daily_stats WHERE date = CURRENT_DATE').fetchone()
         streak = today_stats[0] if today_stats else 0
 
         # Questions due today
-        due_count = (
-            self.conn.execute(
-                "SELECT COUNT(*) FROM sm2_state WHERE next_review <= CURRENT_TIMESTAMP"
-            ).fetchone()[0]
-            or 0
-        )
+        due_count = self.conn.execute('SELECT COUNT(*) FROM sm2_state WHERE next_review <= CURRENT_TIMESTAMP').fetchone()[0] or 0
 
         return {
-            "total_seen": total_seen,
-            "mastered": mastered,
-            "avg_score": avg_score,
-            "streak": streak,
-            "due_count": due_count,
+            'total_seen': total_seen,
+            'mastered': mastered,
+            'avg_score': avg_score,
+            'streak': streak,
+            'due_count': due_count,
         }
 
     def get_session_stats(self, session_start: datetime) -> dict:
@@ -343,12 +318,12 @@ class QuizDatabase:
 
         if result and result[0]:
             return {
-                "answered": result[0],
-                "avg_score": result[1] or 0.0,
-                "correct": result[2] or 0,
+                'answered': result[0],
+                'avg_score': result[1] or 0.0,
+                'correct': result[2] or 0,
             }
 
-        return {"answered": 0, "avg_score": 0.0, "correct": 0}
+        return {'answered': 0, 'avg_score': 0.0, 'correct': 0}
 
     def get_weekly_trend(self) -> list[float]:
         """Get the 7-day score trend.
@@ -381,11 +356,10 @@ class QuizDatabase:
 
     def reset(self) -> None:
         """Reset all quiz progress."""
-        self.conn.execute("DELETE FROM responses")
-        self.conn.execute("DELETE FROM sm2_state")
-        self.conn.execute("DELETE FROM daily_stats")
+        self.conn.execute('DELETE FROM responses')
+        self.conn.execute('DELETE FROM sm2_state')
+        self.conn.execute('DELETE FROM daily_stats')
 
     def close(self) -> None:
         """Close the database connection."""
         self.conn.close()
-

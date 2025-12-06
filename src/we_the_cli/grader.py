@@ -12,8 +12,8 @@ See: https://github.com/ollama/ollama/pull/12460
 """
 
 import random
+from collections.abc import Generator
 from dataclasses import dataclass
-from typing import Generator, Optional
 
 from openai import OpenAI
 
@@ -26,42 +26,42 @@ class GradingResult:
     accepted: bool  # Does it match test criteria?
     verdict_text: str  # One sentence on match to criteria
     explanation: str  # Why it works or doesn't
-    did_you_know: Optional[str]  # Educational context (may be None)
-    memory_tip: Optional[str]  # Mnemonic for incorrect answers
+    did_you_know: str | None  # Educational context (may be None)
+    memory_tip: str | None  # Mnemonic for incorrect answers
     raw_feedback: str  # Full streamed feedback text
 
 
 # JSON Schema for structured output
 GRADING_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "score": {
-            "type": "number",
-            "description": "Score from 0.0 to 1.0 based on answer quality",
+    'type': 'object',
+    'properties': {
+        'score': {
+            'type': 'number',
+            'description': 'Score from 0.0 to 1.0 based on answer quality',
         },
-        "accepted": {
-            "type": "boolean",
-            "description": "Whether the answer matches official test criteria",
+        'accepted': {
+            'type': 'boolean',
+            'description': 'Whether the answer matches official test criteria',
         },
-        "verdict": {
-            "type": "string",
-            "description": "One sentence about whether this matches test criteria",
+        'verdict': {
+            'type': 'string',
+            'description': 'One sentence about whether this matches test criteria',
         },
-        "explanation": {
-            "type": "string",
-            "description": "1-2 sentences on technical correctness",
+        'explanation': {
+            'type': 'string',
+            'description': '1-2 sentences on technical correctness',
         },
-        "did_you_know": {
-            "type": ["string", "null"],
-            "description": "Optional fun historical fact or connection",
+        'did_you_know': {
+            'type': ['string', 'null'],
+            'description': 'Optional fun historical fact or connection',
         },
-        "memory_tip": {
-            "type": ["string", "null"],
-            "description": "Optional mnemonic or memory hook if answer was wrong",
+        'memory_tip': {
+            'type': ['string', 'null'],
+            'description': 'Optional mnemonic or memory hook if answer was wrong',
         },
     },
-    "required": ["score", "accepted", "verdict", "explanation"],
-    "additionalProperties": False,
+    'required': ['score', 'accepted', 'verdict', 'explanation'],
+    'additionalProperties': False,
 }
 
 
@@ -85,7 +85,7 @@ def create_grading_prompt(
     question: str,
     official_answers: list[str],
     user_answer: str,
-    requires_multiple: Optional[int] = None,
+    requires_multiple: int | None = None,
 ) -> str:
     """Create the prompt for grading an answer.
 
@@ -98,15 +98,15 @@ def create_grading_prompt(
     Returns:
         Formatted prompt string
     """
-    answers_text = "\n".join(f"- {a}" for a in official_answers)
+    answers_text = '\n'.join(f'- {a}' for a in official_answers)
 
-    multiple_note = ""
+    multiple_note = ''
     if requires_multiple:
-        multiple_note = f"\n\nNote: This question requires {requires_multiple} answers. The user should provide multiple items."
+        multiple_note = f'\n\nNote: This question requires {requires_multiple} answers. The user should provide multiple items.'
 
     # Randomly decide whether to include "did you know" (~50% chance)
     include_context = random.random() > 0.5
-    context_instruction = ""
+    context_instruction = ''
     if include_context:
         context_instruction = '\nInclude an interesting "did_you_know" fact for this topic.'
     else:
@@ -129,8 +129,8 @@ class AnswerGrader:
 
     def __init__(
         self,
-        base_url: str = "http://localhost:11434/v1",
-        model: str = "gpt-oss:20b",
+        base_url: str = 'http://localhost:11434/v1',
+        model: str = 'gpt-oss:20b',
     ):
         """Initialize the grader.
 
@@ -138,7 +138,7 @@ class AnswerGrader:
             base_url: Ollama API endpoint
             model: Model to use for grading
         """
-        self.client = OpenAI(base_url=base_url, api_key="ollama")
+        self.client = OpenAI(base_url=base_url, api_key='ollama')
         self.model = model
 
     def grade_streaming(
@@ -146,7 +146,7 @@ class AnswerGrader:
         question: str,
         official_answers: list[str],
         user_answer: str,
-        requires_multiple: Optional[int] = None,
+        requires_multiple: int | None = None,
     ) -> Generator[str, None, GradingResult]:
         """Grade an answer with streaming output.
 
@@ -165,29 +165,27 @@ class AnswerGrader:
         Returns:
             Complete GradingResult after streaming finishes
         """
-        prompt = create_grading_prompt(
-            question, official_answers, user_answer, requires_multiple
-        )
+        prompt = create_grading_prompt(question, official_answers, user_answer, requires_multiple)
 
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
-                {"role": "system", "content": GRADING_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
+                {'role': 'system', 'content': GRADING_SYSTEM_PROMPT},
+                {'role': 'user', 'content': prompt},
             ],
             response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "grading_result",
-                    "strict": True,
-                    "schema": GRADING_SCHEMA,
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'grading_result',
+                    'strict': True,
+                    'schema': GRADING_SCHEMA,
                 },
             },
             stream=True,
             temperature=0.3,  # Lower temperature for more consistent grading
         )
 
-        full_response = ""
+        full_response = ''
 
         for chunk in response:
             if chunk.choices and chunk.choices[0].delta.content:
@@ -204,7 +202,7 @@ class AnswerGrader:
         question: str,
         official_answers: list[str],
         user_answer: str,
-        requires_multiple: Optional[int] = None,
+        requires_multiple: int | None = None,
     ) -> GradingResult:
         """Grade an answer without streaming.
 
@@ -219,28 +217,26 @@ class AnswerGrader:
         Returns:
             Complete GradingResult
         """
-        prompt = create_grading_prompt(
-            question, official_answers, user_answer, requires_multiple
-        )
+        prompt = create_grading_prompt(question, official_answers, user_answer, requires_multiple)
 
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
-                {"role": "system", "content": GRADING_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
+                {'role': 'system', 'content': GRADING_SYSTEM_PROMPT},
+                {'role': 'user', 'content': prompt},
             ],
             response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "grading_result",
-                    "strict": True,
-                    "schema": GRADING_SCHEMA,
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'grading_result',
+                    'strict': True,
+                    'schema': GRADING_SCHEMA,
                 },
             },
             temperature=0.3,
         )
 
-        full_response = response.choices[0].message.content or ""
+        full_response = response.choices[0].message.content or ''
         return self._parse_response(full_response)
 
     def _parse_response(self, response_text: str) -> GradingResult:
@@ -261,12 +257,12 @@ class AnswerGrader:
             data = json.loads(response_text)
 
             return GradingResult(
-                score=float(data.get("score", 0.0)),
-                accepted=bool(data.get("accepted", False)),
-                verdict_text=str(data.get("verdict", "Unable to grade.")),
-                explanation=str(data.get("explanation", "")),
-                did_you_know=data.get("did_you_know"),
-                memory_tip=data.get("memory_tip"),
+                score=float(data.get('score', 0.0)),
+                accepted=bool(data.get('accepted', False)),
+                verdict_text=str(data.get('verdict', 'Unable to grade.')),
+                explanation=str(data.get('explanation', '')),
+                did_you_know=data.get('did_you_know'),
+                memory_tip=data.get('memory_tip'),
                 raw_feedback=response_text,
             )
         except (json.JSONDecodeError, KeyError, TypeError) as e:
@@ -274,8 +270,8 @@ class AnswerGrader:
             return GradingResult(
                 score=0.5,
                 accepted=False,
-                verdict_text="Unable to parse grading response.",
-                explanation=f"Parse error: {e}",
+                verdict_text='Unable to parse grading response.',
+                explanation=f'Parse error: {e}',
                 did_you_know=None,
                 memory_tip=None,
                 raw_feedback=response_text,
@@ -304,23 +300,22 @@ def format_feedback_display(result: GradingResult) -> str:
     Returns:
         Formatted string for display (without Rich markup)
     """
-    icon = "✓" if result.accepted else "✗"
-    status = "Accepted" if result.accepted else "Needs Work"
+    icon = '✓' if result.accepted else '✗'
+    status = 'Accepted' if result.accepted else 'Needs Work'
 
-    why_header = "WORKS" if result.accepted else "DOESN'T"
+    why_header = 'WORKS' if result.accepted else "DOESN'T"
     lines = [
-        f"{icon} TEST VERDICT: {status}",
-        f"  {result.verdict_text}",
-        "",
-        f"📚 WHY IT {why_header}",
-        f"  {result.explanation}",
+        f'{icon} TEST VERDICT: {status}',
+        f'  {result.verdict_text}',
+        '',
+        f'📚 WHY IT {why_header}',
+        f'  {result.explanation}',
     ]
 
     if result.did_you_know:
-        lines.extend(["", "💡 DID YOU KNOW?", f"  {result.did_you_know}"])
+        lines.extend(['', '💡 DID YOU KNOW?', f'  {result.did_you_know}'])
 
     if result.memory_tip and not result.accepted:
-        lines.extend(["", "🧠 MEMORY TIP", f"  {result.memory_tip}"])
+        lines.extend(['', '🧠 MEMORY TIP', f'  {result.memory_tip}'])
 
-    return "\n".join(lines)
-
+    return '\n'.join(lines)

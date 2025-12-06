@@ -1,34 +1,31 @@
 """Click CLI for we-the-cli quiz application."""
 
 import sys
-from typing import Optional
 
 import click
 from rich.console import Console
 from rich.live import Live
 from rich.panel import Panel
 from rich.prompt import Prompt
-from rich.text import Text
 
 from .db import QuizDatabase
 from .grader import AnswerGrader, format_feedback_display
-from .questions import load_questions, Question
+from .questions import load_questions
 from .spaced_rep import SpacedRepetitionScheduler
 from .ui import (
-    QuizUI,
-    display_welcome,
-    display_stats_dashboard,
-    display_error,
-    display_success,
     COLORS,
+    QuizUI,
+    display_error,
+    display_stats_dashboard,
+    display_success,
+    display_welcome,
 )
-
 
 console = Console()
 
 
 @click.group()
-@click.version_option(version="0.1.0", prog_name="we-the-cli")
+@click.version_option(version='0.1.0', prog_name='we-the-cli')
 def main():
     """We The CLI - US Citizenship Test Prep with Spaced Repetition.
 
@@ -40,28 +37,28 @@ def main():
 
 @main.command()
 @click.option(
-    "--new",
+    '--new',
     is_flag=True,
-    help="Include new/unseen questions in addition to due reviews",
+    help='Include new/unseen questions in addition to due reviews',
 )
 @click.option(
-    "-n",
-    "--limit",
+    '-n',
+    '--limit',
     type=int,
     default=None,
-    help="Limit the number of questions to quiz",
+    help='Limit the number of questions to quiz',
 )
 @click.option(
-    "--model",
-    default="gpt-oss:20b",
-    help="Ollama model to use for grading",
+    '--model',
+    default='gpt-oss:20b',
+    help='Ollama model to use for grading',
 )
 @click.option(
-    "--ollama-url",
-    default="http://localhost:11434/v1",
-    help="Ollama API URL",
+    '--ollama-url',
+    default='http://localhost:11434/v1',
+    help='Ollama API URL',
 )
-def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
+def start(new: bool, limit: int | None, model: str, ollama_url: str):
     """Start a quiz session.
 
     Quizzes you on questions that are due for review based on the SM-2
@@ -76,13 +73,11 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
     grader = AnswerGrader(base_url=ollama_url, model=model)
 
     # Check Ollama connection
-    console.print("[dim]Checking Ollama connection...[/dim]", end=" ")
+    console.print('[dim]Checking Ollama connection...[/dim]', end=' ')
     if not grader.check_connection():
         console.print(f"[{COLORS['incorrect']}]Failed[/{COLORS['incorrect']}]")
         display_error(
-            f"Cannot connect to Ollama at {ollama_url}\n"
-            "Make sure Ollama is running and the model is pulled:\n"
-            f"  ollama pull {model}"
+            f'Cannot connect to Ollama at {ollama_url}\n' 'Make sure Ollama is running and the model is pulled:\n' f'  ollama pull {model}'
         )
         sys.exit(1)
     console.print(f"[{COLORS['correct']}]Connected[/{COLORS['correct']}]")
@@ -103,7 +98,7 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
         return
 
     total = len(queue)
-    console.print(f"[bold]Starting quiz with {total} questions[/bold]\n")
+    console.print(f'[bold]Starting quiz with {total} questions[/bold]\n')
     console.print("[dim]Type your answer and press Enter. Type 'q' to quit.[/dim]\n")
 
     # Initialize UI
@@ -125,15 +120,13 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
         # Get user input (outside of Live context to avoid input issues)
         console.print()
         try:
-            user_answer = Prompt.ask(
-                f"[{COLORS['question']}]Your answer[/{COLORS['question']}]"
-            )
+            user_answer = Prompt.ask(f"[{COLORS['question']}]Your answer[/{COLORS['question']}]")
         except (KeyboardInterrupt, EOFError):
-            console.print("\n")
+            console.print('\n')
             break
 
-        if user_answer.lower() == "q":
-            console.print("\n[dim]Quiz ended.[/dim]\n")
+        if user_answer.lower() == 'q':
+            console.print('\n[dim]Quiz ended.[/dim]\n')
             break
 
         if not user_answer.strip():
@@ -141,11 +134,11 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
             continue
 
         # Grade the answer
-        console.print(f"\n[dim]Grading...[/dim]")
+        console.print('\n[dim]Grading...[/dim]')
 
         try:
             # Use streaming grading
-            feedback_buffer = ""
+            feedback_buffer = ''
             result = None
 
             # Collect streaming response
@@ -177,14 +170,14 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
             feedback_display = format_feedback_display(result)
 
             # Color based on result
-            status_color = COLORS["correct"] if result.accepted else COLORS["incorrect"]
-            status_icon = "✓" if result.accepted else "✗"
+            status_color = COLORS['correct'] if result.accepted else COLORS['incorrect']
+            status_icon = '✓' if result.accepted else '✗'
 
             console.print()
             console.print(
                 Panel(
                     feedback_display,
-                    title=f"[{status_color}]{status_icon} Feedback[/{status_color}]",
+                    title=f'[{status_color}]{status_icon} Feedback[/{status_color}]',
                     border_style=status_color,
                     padding=(1, 2),
                 )
@@ -208,36 +201,32 @@ def start(new: bool, limit: Optional[int], model: str, ollama_url: str):
 
             # Show next review info
             if result.accepted:
-                console.print(
-                    f"[dim]Next review in {sm2_result.new_interval} day(s)[/dim]\n"
-                )
+                console.print(f'[dim]Next review in {sm2_result.new_interval} day(s)[/dim]\n')
             else:
-                console.print(
-                    f"[dim]This question will appear again soon for practice[/dim]\n"
-                )
+                console.print('[dim]This question will appear again soon for practice[/dim]\n')
 
         except Exception as e:
-            display_error(f"Grading failed: {e}")
+            display_error(f'Grading failed: {e}')
             continue
 
         # Separator between questions
         if i < total:
-            console.print("─" * 50)
+            console.print('─' * 50)
             console.print()
 
     # End of quiz summary
     console.print()
     session_stats = db.get_session_stats(ui.stats_panel.session_start)
-    if session_stats["answered"] > 0:
-        pct = int((session_stats["correct"] / session_stats["answered"]) * 100)
+    if session_stats['answered'] > 0:
+        pct = int((session_stats['correct'] / session_stats['answered']) * 100)
         console.print(
             Panel(
                 f"[bold]Session Complete![/bold]\n\n"
                 f"Questions: {session_stats['answered']}\n"
                 f"Correct: {session_stats['correct']} ({pct}%)\n"
                 f"Average Score: {int(session_stats['avg_score'] * 100)}%",
-                title="[bold]Summary[/bold]",
-                border_style=COLORS["gold"],
+                title='[bold]Summary[/bold]',
+                border_style=COLORS['gold'],
                 padding=(1, 2),
             )
         )
@@ -260,9 +249,7 @@ def stats():
 
 
 @main.command()
-@click.confirmation_option(
-    prompt="Are you sure you want to reset all progress?"
-)
+@click.confirmation_option(prompt='Are you sure you want to reset all progress?')
 def reset():
     """Reset all quiz progress.
 
@@ -273,38 +260,38 @@ def reset():
     db.reset()
     db.close()
 
-    display_success("All progress has been reset.")
+    display_success('All progress has been reset.')
 
 
 @main.command()
 @click.option(
-    "--model",
-    default="gpt-oss:20b",
-    help="Ollama model to check",
+    '--model',
+    default='gpt-oss:20b',
+    help='Ollama model to check',
 )
 @click.option(
-    "--ollama-url",
-    default="http://localhost:11434/v1",
-    help="Ollama API URL",
+    '--ollama-url',
+    default='http://localhost:11434/v1',
+    help='Ollama API URL',
 )
 def check(model: str, ollama_url: str):
     """Check if Ollama is running and configured correctly."""
     display_welcome()
 
-    console.print("[bold]Checking setup...[/bold]\n")
+    console.print('[bold]Checking setup...[/bold]\n')
 
     # Check Ollama
-    console.print(f"  Ollama URL: {ollama_url}")
+    console.print(f'  Ollama URL: {ollama_url}')
     grader = AnswerGrader(base_url=ollama_url, model=model)
 
     if grader.check_connection():
         console.print(f"  Status: [{COLORS['correct']}]Connected[/{COLORS['correct']}]")
-        console.print(f"  Model: {model}")
+        console.print(f'  Model: {model}')
     else:
         console.print(f"  Status: [{COLORS['incorrect']}]Not connected[/{COLORS['incorrect']}]")
-        console.print(f"\n  To fix this:")
-        console.print(f"    1. Start Ollama: [bold]ollama serve[/bold]")
-        console.print(f"    2. Pull model: [bold]ollama pull {model}[/bold]")
+        console.print('\n  To fix this:')
+        console.print('    1. Start Ollama: [bold]ollama serve[/bold]')
+        console.print(f'    2. Pull model: [bold]ollama pull {model}[/bold]')
         sys.exit(1)
 
     console.print()
@@ -312,7 +299,7 @@ def check(model: str, ollama_url: str):
     # Check database
     db = QuizDatabase()
     overall = db.get_overall_stats()
-    console.print(f"  Database: {db.db_path}")
+    console.print(f'  Database: {db.db_path}')
     console.print(f"  Questions seen: {overall['total_seen']}")
     db.close()
 
@@ -320,12 +307,11 @@ def check(model: str, ollama_url: str):
 
     # Check questions
     questions = load_questions()
-    console.print(f"  Question bank: {len(questions)} questions loaded")
+    console.print(f'  Question bank: {len(questions)} questions loaded')
 
     console.print()
-    display_success("Everything looks good!")
+    display_success('Everything looks good!')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
-

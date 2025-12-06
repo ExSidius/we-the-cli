@@ -18,9 +18,8 @@ Quality mapping from LLM scores:
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional
 
-from .db import SM2State, QuizDatabase
+from .db import QuizDatabase, SM2State
 
 
 @dataclass
@@ -164,7 +163,7 @@ class SpacedRepetitionScheduler:
         self,
         all_question_ids: list[int],
         include_new: bool = False,
-        limit: Optional[int] = None,
+        limit: int | None = None,
     ) -> list[int]:
         """Get the queue of questions to review.
 
@@ -205,14 +204,13 @@ class SpacedRepetitionScheduler:
         state = self.db.get_sm2_state(question_id)
 
         if state is None:
-            return "New"
+            return 'New'
 
         if state.interval >= 21:
-            return "Mastered"
+            return 'Mastered'
         elif state.interval >= 7:
-            return "Learning"
+            return 'Learning'
         elif state.repetitions >= 1:
-            return "Reviewing"
+            return 'Reviewing'
         else:
-            return "Struggling"
-
+            return 'Struggling'
