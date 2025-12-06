@@ -85,17 +85,20 @@ def start(new: bool, limit: int | None, model: str, ollama_url: str):
 
     # Get questions to review
     all_ids = [q.id for q in questions]
-    queue = scheduler.get_review_queue(all_ids, include_new=new, limit=limit)
+
+    # Auto-include new questions if this is first run (no questions seen yet)
+    overall_stats = db.get_overall_stats()
+    is_first_run = overall_stats['total_seen'] == 0
+    include_new = new or is_first_run
+
+    queue = scheduler.get_review_queue(all_ids, include_new=include_new, limit=limit)
 
     if not queue:
-        if new:
-            display_success("No questions available. You've mastered everything!")
-        else:
-            console.print(
-                f"[{COLORS['info']}]No questions due for review.[/{COLORS['info']}]\n"
-                "Use [bold]--new[/bold] to practice with unseen questions.\n"
-            )
+        display_success("No questions available. You've mastered everything!")
         return
+
+    if is_first_run:
+        console.print(f"[{COLORS['info']}]Welcome! Let's get started with your first questions.[/{COLORS['info']}]\n")
 
     total = len(queue)
     console.print(f'[bold]Starting quiz with {total} questions[/bold]\n')
