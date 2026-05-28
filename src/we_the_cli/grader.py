@@ -1,21 +1,103 @@
 """LLM-based answer grading with structured outputs.
 
-Uses Ollama running gpt-oss:20b locally for grading answers.
-Provides detailed feedback in a three-tier structure:
+Uses OpenAI for grading answers with detailed feedback:
 1. Test Verdict - Does it match official criteria?
 2. Why It Works/Doesn't - Technical correctness explanation
 3. Did You Know? - Educational context (shown ~50% of time)
 4. Memory Tip - For incorrect answers, a mnemonic to help remember
-
-Uses OpenAI-compatible structured outputs for reliable JSON responses.
-See: https://github.com/ollama/ollama/pull/12460
 """
 
+import os
 import random
+from collections.abc import Generator
 from dataclasses import dataclass
-from typing import Generator, Optional
 
-from openai import OpenAI
+from openai import OpenAI  # type: ignore[import-untyped]
+
+# =============================================================================
+# Model Configuration
+# =============================================================================
+# Add new models here. Single source of truth for all model-specific settings.
+
+
+@dataclass
+class ModelConfig:
+    """Configuration for an LLM model."""
+
+    name: str  # Model identifier for API
+    base_url: str  # API endpoint
+    supports_temperature: bool = True  # Some models don't support custom temp
+    max_tokens_param: str = 'max_tokens'  # Param name varies by model
+    default_max_tokens: int = 400
+
+
+# Available model presets - add new ones here
+MODELS: dict[str, ModelConfig] = {
+    'gpt-4o-mini': ModelConfig(
+        name='gpt-4o-mini',
+        base_url='https://api.openai.com/v1',
+        supports_temperature=True,
+        max_tokens_param='max_tokens',
+        default_max_tokens=400,
+    ),
+    'gpt-4o': ModelConfig(
+        name='gpt-4o',
+        base_url='https://api.openai.com/v1',
+        supports_temperature=True,
+        max_tokens_param='max_tokens',
+        default_max_tokens=400,
+    ),
+    'gpt-5-nano': ModelConfig(
+        name='gpt-5-nano',
+        base_url='https://api.openai.com/v1',
+        supports_temperature=False,  # GPT-5 doesn't support custom temp
+        max_tokens_param='max_completion_tokens',  # Different param name
+        default_max_tokens=400,
+    ),
+    'gpt-5-mini': ModelConfig(
+        name='gpt-5-mini',
+        base_url='https://api.openai.com/v1',
+        supports_temperature=False,
+        max_tokens_param='max_completion_tokens',
+        default_max_tokens=400,
+    ),
+    'gpt-5': ModelConfig(
+        name='gpt-5',
+        base_url='https://api.openai.com/v1',
+        supports_temperature=False,
+        max_tokens_param='max_completion_tokens',
+        default_max_tokens=400,
+    ),
+}
+
+DEFAULT_MODEL = 'gpt-4o-mini'
+
+
+def get_model_config(model: str) -> ModelConfig:
+    """Get config for a model, with fallback for unknown models."""
+    if model in MODELS:
+        return MODELS[model]
+
+    # Fallback: assume OpenAI-compatible with standard params
+    # Check if it's a newer model based on naming
+    is_new_model = any(x in model for x in ['gpt-5', 'o1-', 'o3', 'o4'])
+    return ModelConfig(
+        name=model,
+        base_url='https://api.openai.com/v1',
+        supports_temperature=not is_new_model,
+        max_tokens_param='max_completion_tokens' if is_new_model else 'max_tokens',
+        default_max_tokens=400,
+    )
+
+
+def list_available_models() -> list[str]:
+    """Return list of available model names."""
+    return list(MODELS.keys())
+
+
+# =============================================================================
+# Grading Types and Schema
+# =============================================================================
 
 
 @dataclass
@@ -26,42 +108,42 @@ class GradingResult:
     accepted: bool  # Does it match test criteria?
     verdict_text: str  # One sentence on match to criteria
     explanation: str  # Why it works or doesn't
-    did_you_know: Optional[str]  # Educational context (may be None)
-    memory_tip: Optional[str]  # Mnemonic for incorrect answers
+    did_you_know: str | None  # Educational context (may be None)
+    memory_tip: str | None  # Mnemonic for incorrect answers
     raw_feedback: str  # Full streamed feedback text
 
 
-# JSON Schema for structured output
+# JSON Schema for structured output (OpenAI requires all props in 'required')
 GRADING_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "score": {
-            "type": "number",
-            "description": "Score from 0.0 to 1.0 based on answer quality",
+    'type': 'object',
+    'properties': {
+        'score': {
+            'type': 'number',
+            'description': 'Score from 0.0 to 1.0 based on answer quality',
         },
-        "accepted": {
-            "type": "boolean",
-            "description": "Whether the answer matches official test criteria",
+        'accepted': {
+            'type': 'boolean',
+            'description': 'Whether the answer matches official test criteria',
         },
-        "verdict": {
-            "type": "string",
-            "description": "One sentence about whether this matches test criteria",
+        'verdict': {
+            'type': 'string',
+            'description': 'One sentence about whether this matches test criteria',
         },
-        "explanation": {
-            "type": "string",
-            "description": "1-2 sentences on technical correctness",
+        'explanation': {
+            'type': 'string',
+            'description': '1-2 sentences on technical correctness',
         },
-        "did_you_know": {
-            "type": ["string", "null"],
-            "description": "Optional fun historical fact or connection",
+        'did_you_know': {
+            'type': ['string', 'null'],
+            'description': 'Fun historical fact or connection (null if none)',
         },
-        "memory_tip": {
-            "type": ["string", "null"],
-            "description": "Optional mnemonic or memory hook if answer was wrong",
+        'memory_tip': {
+            'type': ['string', 'null'],
+            'description': 'Mnemonic or memory hook if answer was wrong (null if correct)',
         },
     },
-    "required": ["score", "accepted", "verdict", "explanation"],
-    "additionalProperties": False,
+    'required': ['score', 'accepted', 'verdict', 'explanation', 'did_you_know', 'memory_tip'],
+    'additionalProperties': False,
 }
 
 
@@ -85,32 +167,22 @@ def create_grading_prompt(
     question: str,
     official_answers: list[str],
     user_answer: str,
-    requires_multiple: Optional[int] = None,
+    requires_multiple: int | None = None,
 ) -> str:
-    """Create the prompt for grading an answer.
+    """Create the prompt for grading an answer."""
+    answers_text = '\n'.join(f'- {a}' for a in official_answers)
 
-    Args:
-        question: The quiz question
-        official_answers: List of acceptable answers
-        user_answer: The user's response
-        requires_multiple: If set, how many answers are required
-
-    Returns:
-        Formatted prompt string
-    """
-    answers_text = "\n".join(f"- {a}" for a in official_answers)
-
-    multiple_note = ""
+    multiple_note = ''
     if requires_multiple:
-        multiple_note = f"\n\nNote: This question requires {requires_multiple} answers. The user should provide multiple items."
+        multiple_note = f'\n\nNote: This question requires {requires_multiple} answers. The user should provide multiple items.'
 
     # Randomly decide whether to include "did you know" (~50% chance)
     include_context = random.random() > 0.5
-    context_instruction = ""
-    if include_context:
-        context_instruction = '\nInclude an interesting "did_you_know" fact for this topic.'
-    else:
-        context_instruction = '\nSet "did_you_know" to null for this response.'
+    context_instruction = (
+        '\nInclude an interesting "did_you_know" fact for this topic.'
+        if include_context
+        else '\nSet "did_you_know" to null for this response.'
+    )
 
     return f"""Question: {question}
 
@@ -124,171 +196,125 @@ Grade this answer. Check if it matches or is equivalent to any official answer.{
 Respond with valid JSON only."""
 
 
-class AnswerGrader:
-    """Grader that uses Ollama with gpt-oss for answer evaluation."""
+# =============================================================================
+# Grader Class
+# =============================================================================
 
-    def __init__(
-        self,
-        base_url: str = "http://localhost:11434/v1",
-        model: str = "gpt-oss:20b",
-    ):
+
+class AnswerGrader:
+    """Grader using OpenAI models for answer evaluation."""
+
+    def __init__(self, model: str = DEFAULT_MODEL, max_tokens: int | None = None):
         """Initialize the grader.
 
         Args:
-            base_url: Ollama API endpoint
-            model: Model to use for grading
+            model: Model name (see MODELS dict for options)
+            max_tokens: Max response tokens (None = use model default)
         """
-        self.client = OpenAI(base_url=base_url, api_key="ollama")
-        self.model = model
+        self.config = get_model_config(model)
+        self.max_tokens = max_tokens or self.config.default_max_tokens
+
+        api_key = os.environ.get('OPENAI_API_KEY', '')
+        if not api_key:
+            raise ValueError('OPENAI_API_KEY environment variable not set')
+
+        self.client = OpenAI(base_url=self.config.base_url, api_key=api_key)
+
+    def _build_request_kwargs(self, prompt: str, stream: bool = False) -> dict:
+        """Build the kwargs dict for an API request."""
+        kwargs = {
+            'model': self.config.name,
+            'messages': [
+                {'role': 'system', 'content': GRADING_SYSTEM_PROMPT},
+                {'role': 'user', 'content': prompt},
+            ],
+            'response_format': {
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'grading_result',
+                    'strict': True,
+                    'schema': GRADING_SCHEMA,
+                },
+            },
+        }
+
+        if stream:
+            kwargs['stream'] = True
+
+        if self.config.supports_temperature:
+            kwargs['temperature'] = 0.3
+
+        if self.max_tokens:
+            kwargs[self.config.max_tokens_param] = self.max_tokens
+
+        return kwargs
 
     def grade_streaming(
         self,
         question: str,
         official_answers: list[str],
         user_answer: str,
-        requires_multiple: Optional[int] = None,
+        requires_multiple: int | None = None,
     ) -> Generator[str, None, GradingResult]:
-        """Grade an answer with streaming output.
+        """Grade an answer with streaming output."""
+        prompt = create_grading_prompt(question, official_answers, user_answer, requires_multiple)
+        kwargs = self._build_request_kwargs(prompt, stream=True)
 
-        Yields tokens as they arrive, then returns the final GradingResult.
-        Uses structured outputs to ensure valid JSON response.
+        response = self.client.chat.completions.create(**kwargs)
 
-        Args:
-            question: The quiz question
-            official_answers: List of acceptable answers
-            user_answer: The user's response
-            requires_multiple: If set, how many answers are required
-
-        Yields:
-            Individual tokens as they stream
-
-        Returns:
-            Complete GradingResult after streaming finishes
-        """
-        prompt = create_grading_prompt(
-            question, official_answers, user_answer, requires_multiple
-        )
-
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": GRADING_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "grading_result",
-                    "strict": True,
-                    "schema": GRADING_SCHEMA,
-                },
-            },
-            stream=True,
-            temperature=0.3,  # Lower temperature for more consistent grading
-        )
-
-        full_response = ""
-
+        full_response = ''
         for chunk in response:
             if chunk.choices and chunk.choices[0].delta.content:
                 token = chunk.choices[0].delta.content
                 full_response += token
                 yield token
 
-        # Parse the structured JSON response
-        result = self._parse_response(full_response)
-        return result
+        return self._parse_response(full_response)
 
     def grade(
         self,
         question: str,
         official_answers: list[str],
         user_answer: str,
-        requires_multiple: Optional[int] = None,
+        requires_multiple: int | None = None,
     ) -> GradingResult:
-        """Grade an answer without streaming.
+        """Grade an answer without streaming."""
+        prompt = create_grading_prompt(question, official_answers, user_answer, requires_multiple)
+        kwargs = self._build_request_kwargs(prompt, stream=False)
 
-        Uses structured outputs to ensure valid JSON response.
-
-        Args:
-            question: The quiz question
-            official_answers: List of acceptable answers
-            user_answer: The user's response
-            requires_multiple: If set, how many answers are required
-
-        Returns:
-            Complete GradingResult
-        """
-        prompt = create_grading_prompt(
-            question, official_answers, user_answer, requires_multiple
-        )
-
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": GRADING_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "grading_result",
-                    "strict": True,
-                    "schema": GRADING_SCHEMA,
-                },
-            },
-            temperature=0.3,
-        )
-
-        full_response = response.choices[0].message.content or ""
+        response = self.client.chat.completions.create(**kwargs)
+        full_response = response.choices[0].message.content or ''
         return self._parse_response(full_response)
 
     def _parse_response(self, response_text: str) -> GradingResult:
-        """Parse the structured output response into a GradingResult.
-
-        With structured outputs, the response is guaranteed to be valid JSON
-        matching our schema, so parsing is straightforward.
-
-        Args:
-            response_text: JSON response from LLM
-
-        Returns:
-            Parsed GradingResult
-        """
+        """Parse the structured output response into a GradingResult."""
         import json
 
         try:
             data = json.loads(response_text)
-
             return GradingResult(
-                score=float(data.get("score", 0.0)),
-                accepted=bool(data.get("accepted", False)),
-                verdict_text=str(data.get("verdict", "Unable to grade.")),
-                explanation=str(data.get("explanation", "")),
-                did_you_know=data.get("did_you_know"),
-                memory_tip=data.get("memory_tip"),
+                score=float(data.get('score', 0.0)),
+                accepted=bool(data.get('accepted', False)),
+                verdict_text=str(data.get('verdict', 'Unable to grade.')),
+                explanation=str(data.get('explanation', '')),
+                did_you_know=data.get('did_you_know'),
+                memory_tip=data.get('memory_tip'),
                 raw_feedback=response_text,
             )
         except (json.JSONDecodeError, KeyError, TypeError) as e:
-            # Fallback for edge cases (shouldn't happen with structured outputs)
             return GradingResult(
                 score=0.5,
                 accepted=False,
-                verdict_text="Unable to parse grading response.",
-                explanation=f"Parse error: {e}",
+                verdict_text='Unable to parse grading response.',
+                explanation=f'Parse error: {e}',
                 did_you_know=None,
                 memory_tip=None,
                 raw_feedback=response_text,
             )
 
     def check_connection(self) -> bool:
-        """Check if Ollama is running and the model is available.
-
-        Returns:
-            True if connection is successful
-        """
+        """Check if OpenAI API is accessible."""
         try:
-            # Try to list models
             self.client.models.list()
             return True
         except Exception:
@@ -296,31 +322,23 @@ class AnswerGrader:
 
 
 def format_feedback_display(result: GradingResult) -> str:
-    """Format the grading result for rich display.
+    """Format the grading result for rich display."""
+    icon = '✓' if result.accepted else '✗'
+    status = 'Accepted' if result.accepted else 'Needs Work'
 
-    Args:
-        result: The grading result to format
-
-    Returns:
-        Formatted string for display (without Rich markup)
-    """
-    icon = "✓" if result.accepted else "✗"
-    status = "Accepted" if result.accepted else "Needs Work"
-
-    why_header = "WORKS" if result.accepted else "DOESN'T"
+    why_header = 'WORKS' if result.accepted else "DOESN'T"
     lines = [
-        f"{icon} TEST VERDICT: {status}",
-        f"  {result.verdict_text}",
-        "",
-        f"📚 WHY IT {why_header}",
-        f"  {result.explanation}",
+        f'{icon} TEST VERDICT: {status}',
+        f'  {result.verdict_text}',
+        '',
+        f'📚 WHY IT {why_header}',
+        f'  {result.explanation}',
     ]
 
     if result.did_you_know:
-        lines.extend(["", "💡 DID YOU KNOW?", f"  {result.did_you_know}"])
+        lines.extend(['', '💡 DID YOU KNOW?', f'  {result.did_you_know}'])
 
     if result.memory_tip and not result.accepted:
-        lines.extend(["", "🧠 MEMORY TIP", f"  {result.memory_tip}"])
+        lines.extend(['', '🧠 MEMORY TIP', f'  {result.memory_tip}'])
 
-    return "\n".join(lines)
-
+    return '\n'.join(lines)

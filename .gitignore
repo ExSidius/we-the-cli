@@ -52,3 +52,4 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+tests/benchmark_results.json
